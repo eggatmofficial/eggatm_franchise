@@ -23,7 +23,15 @@ const menuSchema = new mongoose.Schema(
     default: uuidv4,
   },
 
-  franchiseId: String,
+  franchiseId: {
+    type: String,
+    default: null,
+  },
+
+  isGlobal: {
+    type: Boolean,
+    default: false,
+  },
 
   name: String,
 

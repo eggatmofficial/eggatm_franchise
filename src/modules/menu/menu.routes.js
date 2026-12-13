@@ -8,12 +8,54 @@ const upload = require("../../common/middleware/upload.middleware");
 
 router.use(auth);
 
-router.post("/", authorize(ROLES.FRANCHISE),upload.single("image"), controller.create);
+router.post(
+  "/",
+  authorize(ROLES.SUPERADMIN, ROLES.FRANCHISE),
+  upload.single("image"),
+  controller.create
+);
 
-router.get("/",authorize(ROLES.FRANCHISE, ROLES.STAFF),controller.getAll);
+router.get(
+  "/",
+  authorize(ROLES.SUPERADMIN, ROLES.FRANCHISE, ROLES.STAFF),
+  controller.getAll
+);
 
-router.put("/:id", authorize(ROLES.FRANCHISE), upload.single("image"), controller.update);
+router.get(
+  "/hidden-defaults",
+  authorize(ROLES.FRANCHISE),
+  controller.getHiddenDefaults
+);
 
-router.delete("/:id", authorize(ROLES.FRANCHISE), controller.delete);
+router.post(
+  "/:id/restore",
+  authorize(ROLES.FRANCHISE),
+  controller.restoreDefault
+);
+
+router.get(
+  "/admin/franchises",
+  authorize(ROLES.SUPERADMIN),
+  controller.getAllFranchisesMenuData
+);
+
+router.get(
+  "/admin/franchises/:franchiseId",
+  authorize(ROLES.SUPERADMIN),
+  controller.getFranchiseMenuData
+);
+
+router.put(
+  "/:id",
+  authorize(ROLES.SUPERADMIN, ROLES.FRANCHISE),
+  upload.single("image"),
+  controller.update
+);
+
+router.delete(
+  "/:id",
+  authorize(ROLES.SUPERADMIN, ROLES.FRANCHISE),
+  controller.delete
+);
 
 module.exports = router;
