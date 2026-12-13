@@ -4,6 +4,37 @@ const {
   deleteImage,
 } = require("../../common/utils/cloudinary.util");
 
+const normalizeVariants = (variants) => {
+  if (typeof variants === "string") {
+    try {
+      variants = JSON.parse(variants);
+    } catch {
+      throw new Error("Variants must be a valid JSON array");
+    }
+  }
+
+  if (!Array.isArray(variants)) {
+    throw new Error("Variants must be an array");
+  }
+
+  if (variants.length === 0) {
+    return [];
+  }
+
+  return variants.map((variant) => {
+    const price = Number(variant?.price);
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error("Each menu variant needs a valid price");
+    }
+
+    const normalized = { price };
+    if (Array.isArray(variant.options) && variant.options.length > 0) {
+      normalized.options = variant.options;
+    }
+    return normalized;
+  });
+};
+
 class MenuService {
 
   /* CREATE MENU */
@@ -24,6 +55,13 @@ async create(payload, file, franchiseId) {
   }
 
   payload.price = priceNumber;
+
+  if (payload.variants !== undefined) {
+    payload.variants = normalizeVariants(payload.variants);
+    if (payload.variants.length > 0) {
+      payload.price = payload.variants[0].price;
+    }
+  }
 
   /* ===== BOOLEAN FIX ===== */
   payload.isAvailable =
@@ -58,6 +96,13 @@ async update(id, payload, file) {
     payload.price = Number(payload.price);
   }
 
+  if (payload.variants !== undefined) {
+    payload.variants = normalizeVariants(payload.variants);
+    if (payload.variants.length > 0) {
+      payload.price = payload.variants[0].price;
+    }
+  }
+
   if (payload.isAvailable !== undefined) {
     payload.isAvailable =
       payload.isAvailable === "true" ||
@@ -66,6 +111,15 @@ async update(id, payload, file) {
 
   const existing = await Menu.findById(id);
   if (!existing) throw new Error("Menu not found");
+
+  if (payload.price !== undefined && payload.variants === undefined && existing.variants?.length) {
+    payload.variants = existing.variants.map((variant, index) => ({
+      price: index === 0 ? payload.price : variant.price,
+      ...(Array.isArray(variant.options) && variant.options.length > 0
+        ? { options: variant.options }
+        : {}),
+    }));
+  }
 
   if (file) {
     await deleteImage(existing.imagePublicId);

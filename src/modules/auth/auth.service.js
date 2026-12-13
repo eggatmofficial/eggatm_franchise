@@ -59,15 +59,19 @@ class AuthService {
   async login(payload) {
     const { email, password } = payload;
 
-    const user = await User.findOne({ email })
+    const user = await User.findOne({ email: email.toLowerCase() })
       .select("+password");
 
     if (!user) {
-      throw new Error("Invalid credentials");
+      const error = new Error("Invalid credentials");
+      error.status = 401;
+      throw error;
     }
 
      if (!user.isActive) {
-      throw new Error("Account disabled by admin");
+      const error = new Error("Account disabled by admin");
+      error.status = 403;
+      throw error;
     }
 
     const isMatch = await comparePassword(
@@ -76,7 +80,9 @@ class AuthService {
     );
 
     if (!isMatch) {
-      throw new Error("Invalid credentials");
+      const error = new Error("Invalid credentials");
+      error.status = 401;
+      throw error;
     }
 
     const token = generateToken(user);

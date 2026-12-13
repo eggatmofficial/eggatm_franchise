@@ -140,9 +140,8 @@ exports.addCustomerPurchase = async ({
   const pointsEarned = Math.floor(amount / rate);
 
   let customer = await Customer.findOne({ phone });
-  // Ensure the phone belongs to the same franchise; otherwise reject
   if (customer && customer.franchiseId && customer.franchiseId.toString() !== franchiseId.toString()) {
-    throw new Error('Phone number already registered under a different franchise');
+    throw new Error("Phone number already registered under a different franchise");
   }
 
   if (!customer) {
@@ -155,12 +154,23 @@ exports.addCustomerPurchase = async ({
   }
 
   customer.loyaltyPoints = (customer.loyaltyPoints || 0) + pointsEarned;
+  customer.lastVisitDate = new Date();
+  customer.isActive = true;
 
   const threshold = franchise.rewardThreshold || 100;
   customer.rewardEligible = customer.loyaltyPoints >= threshold;
 
-  if (name && !customer.name) {
-    customer.name = name;
+  if (name) {
+    const suppliedName = String(name).trim();
+    const currentName = String(customer.name || "").trim();
+    if (
+      suppliedName &&
+      (!currentName ||
+        currentName.toLowerCase() === "customer" ||
+        currentName !== suppliedName)
+    ) {
+      customer.name = suppliedName;
+    }
   }
 
   await customer.save();
@@ -232,9 +242,10 @@ exports.listCustomers = async (franchiseId, search, contactsOnly) => {
   }
 
   if (search) {
+    const normalizedSearch = String(search).trim();
     query.$or = [
-      { phone: { $regex: search, $options: "i" } },
-      { name: { $regex: search, $options: "i" } }
+      { phone: { $regex: normalizedSearch, $options: "i" } },
+      { name: { $regex: normalizedSearch, $options: "i" } }
     ];
   }
 

@@ -11,12 +11,6 @@ const Franchise = require("../franchise/franchise.model");
 const Bill = require("../billing/billing.model");
 
 
-
-/* =====================================================
-   PROCEED PAYMENT (SMART FLOW)
-   Staff click → auto or approval
-===================================================== */
-
 exports.proceedPayment = async (user, tabId, method) => {
 
   if (!tabId)

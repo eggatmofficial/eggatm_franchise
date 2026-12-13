@@ -1,6 +1,21 @@
 const mongoose = require("mongoose");
 const { v4: uuidv4 } = require("uuid");
 
+const menuVariantSchema = new mongoose.Schema(
+  {
+    price: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+    options: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: undefined,
+    },
+  },
+  { _id: false }
+);
+
 const menuSchema = new mongoose.Schema(
 {
   _id: {
@@ -13,6 +28,11 @@ const menuSchema = new mongoose.Schema(
   name: String,
 
   price: Number,
+
+  variants: {
+    type: [menuVariantSchema],
+    default: [],
+  },
 
   category: String,
 
