@@ -28,6 +28,10 @@ const franchiseMenuOverrideSchema = new mongoose.Schema(
       type: Number,
       min: 0,
     },
+    costPrice: {
+      type: Number,
+      min: 0,
+    },
     variants: {
       type: [mongoose.Schema.Types.Mixed],
       default: undefined,

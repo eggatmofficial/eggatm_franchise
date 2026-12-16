@@ -1,11 +1,26 @@
+const ExcelJS = require("exceljs");
+const { Readable } = require("stream");
 const Menu = require("./menu.model");
 const FranchiseMenuOverride = require("./franchiseMenuOverride.model");
 const Franchise = require("../franchise/franchise.model");
 const ROLES = require("../../common/constants/roles.constant");
+const notificationsService = require("../notifications/notifications.service");
 const {
   uploadImage,
   deleteImage,
 } = require("../../common/utils/cloudinary.util");
+
+const getFranchiseName = async (franchiseId) => {
+  if (!franchiseId) return "A branch";
+  const doc = await Franchise.findById(franchiseId).select("name").lean();
+  return doc?.name || "A branch";
+};
+
+const safeNotify = (payload) => {
+  notificationsService.createNotification(payload).catch((err) => {
+    console.error("Notification emit failed:", err.message);
+  });
+};
 
 const normalizeVariants = (variants) => {
   if (typeof variants === "string") {
@@ -47,10 +62,18 @@ const prepareMenuPayload = (rawPayload, { isCreate = false, existingVariants } =
 
   if (payload.price !== undefined) {
     const priceNumber = Number(payload.price);
-    if (Number.isNaN(priceNumber) || priceNumber < 0) {
+    if (!Number.isFinite(priceNumber) || priceNumber < 0) {
       throw new Error("Price must be a valid non-negative number");
     }
     payload.price = priceNumber;
+  }
+
+  if (payload.costPrice !== undefined) {
+    const costPriceNumber = Number(payload.costPrice);
+    if (!Number.isFinite(costPriceNumber) || costPriceNumber < 0) {
+      throw new Error("Cost price must be a valid non-negative number");
+    }
+    payload.costPrice = costPriceNumber;
   }
 
   if (payload.variants !== undefined) {
@@ -103,6 +126,7 @@ const mergeFranchiseMenu = (globalItems, branchItems, overrides) => {
       override &&
         (override.name !== undefined ||
           override.price !== undefined ||
+          override.costPrice !== undefined ||
           override.variants !== undefined ||
           override.isAvailable !== undefined)
     );
@@ -111,6 +135,9 @@ const mergeFranchiseMenu = (globalItems, branchItems, overrides) => {
       ...item,
       ...(override?.name !== undefined ? { name: override.name } : {}),
       ...(override?.price !== undefined ? { price: override.price } : {}),
+      ...(override?.costPrice !== undefined
+        ? { costPrice: override.costPrice }
+        : {}),
       ...(override?.variants !== undefined ? { variants: override.variants } : {}),
       ...(override?.isAvailable !== undefined
         ? { isAvailable: override.isAvailable }
@@ -154,13 +181,35 @@ class MenuService {
     delete payload.isGlobal;
     delete payload.franchiseId;
 
-    return Menu.create({
+    const created = await Menu.create({
       ...payload,
       franchiseId: targetFranchiseId,
       isGlobal,
       image: imageData.url,
       imagePublicId: imageData.public_id,
     });
+
+    if (isGlobal) {
+      safeNotify({
+        targetRole: ROLES.FRANCHISE,
+        franchiseId: null,
+        type: "menu_default_created",
+        title: "New Default Menu Item",
+        message: `Super Admin added "${created.name}" (₹${Number(created.price || 0).toFixed(2)}) to the default menu.`,
+      });
+    } else if (!isSuperAdmin && user.franchiseId) {
+      const branchName = await getFranchiseName(user.franchiseId);
+      safeNotify({
+        targetRole: ROLES.SUPERADMIN,
+        actorFranchiseId: user.franchiseId,
+        actorFranchiseName: branchName,
+        type: "menu_branch_created",
+        title: "Branch Added Menu Item",
+        message: `${branchName} added new item "${created.name}" (₹${Number(created.price || 0).toFixed(2)}).`,
+      });
+    }
+
+    return created;
   }
 
   /* GET ALL */
@@ -215,6 +264,9 @@ class MenuService {
         const overrideFields = { isHidden: false };
         if (payload.name !== undefined) overrideFields.name = payload.name;
         if (payload.price !== undefined) overrideFields.price = payload.price;
+        if (payload.costPrice !== undefined) {
+          overrideFields.costPrice = payload.costPrice;
+        }
         if (payload.variants !== undefined) {
           overrideFields.variants = payload.variants;
         }
@@ -228,10 +280,13 @@ class MenuService {
           { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
         ).lean();
 
-        return {
+        const merged = {
           ...existing.toObject(),
           ...(override.name !== undefined ? { name: override.name } : {}),
           ...(override.price !== undefined ? { price: override.price } : {}),
+          ...(override.costPrice !== undefined
+            ? { costPrice: override.costPrice }
+            : {}),
           ...(override.variants !== undefined
             ? { variants: override.variants }
             : {}),
@@ -242,6 +297,18 @@ class MenuService {
           isCustomized: true,
           source: "customized",
         };
+
+        const branchName = await getFranchiseName(user.franchiseId);
+        safeNotify({
+          targetRole: ROLES.SUPERADMIN,
+          actorFranchiseId: user.franchiseId,
+          actorFranchiseName: branchName,
+          type: "menu_branch_customized",
+          title: "Branch Customized Menu Item",
+          message: `${branchName} customized "${merged.name}" (₹${Number(merged.price || 0).toFixed(2)}).`,
+        });
+
+        return merged;
       }
 
       if (existing.franchiseId !== user.franchiseId) {
@@ -261,7 +328,29 @@ class MenuService {
     delete payload.isGlobal;
     delete payload.franchiseId;
 
-    return Menu.findByIdAndUpdate(id, payload, { returnDocument: "after" });
+    const updated = await Menu.findByIdAndUpdate(id, payload, { returnDocument: "after" });
+
+    if (user.role === ROLES.SUPERADMIN && existing.isGlobal && updated) {
+      safeNotify({
+        targetRole: ROLES.FRANCHISE,
+        franchiseId: null,
+        type: "menu_default_updated",
+        title: "Default Menu Updated",
+        message: `Super Admin updated "${updated.name}" (₹${Number(updated.price || 0).toFixed(2)}).`,
+      });
+    } else if (user.role === ROLES.FRANCHISE && updated) {
+      const branchName = await getFranchiseName(user.franchiseId);
+      safeNotify({
+        targetRole: ROLES.SUPERADMIN,
+        actorFranchiseId: user.franchiseId,
+        actorFranchiseName: branchName,
+        type: "menu_branch_customized",
+        title: "Branch Updated Menu Item",
+        message: `${branchName} updated branch item "${updated.name}" (₹${Number(updated.price || 0).toFixed(2)}).`,
+      });
+    }
+
+    return updated;
   }
 
   /* DELETE MENU */
@@ -276,6 +365,15 @@ class MenuService {
           { $set: { isHidden: true } },
           { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
         );
+        const branchName = await getFranchiseName(user.franchiseId);
+        safeNotify({
+          targetRole: ROLES.SUPERADMIN,
+          actorFranchiseId: user.franchiseId,
+          actorFranchiseName: branchName,
+          type: "menu_branch_deleted",
+          title: "Branch Removed Default Item",
+          message: `${branchName} removed default item "${menu.name}" from their branch.`,
+        });
         return;
       }
 
@@ -292,6 +390,25 @@ class MenuService {
 
     if (menu.isGlobal) {
       await FranchiseMenuOverride.deleteMany({ menuId: id });
+      if (user.role === ROLES.SUPERADMIN) {
+        safeNotify({
+          targetRole: ROLES.FRANCHISE,
+          franchiseId: null,
+          type: "menu_default_deleted",
+          title: "Default Menu Item Removed",
+          message: `Super Admin removed "${menu.name}" from the default menu.`,
+        });
+      }
+    } else if (user.role === ROLES.FRANCHISE) {
+      const branchName = await getFranchiseName(user.franchiseId);
+      safeNotify({
+        targetRole: ROLES.SUPERADMIN,
+        actorFranchiseId: user.franchiseId,
+        actorFranchiseName: branchName,
+        type: "menu_branch_deleted",
+        title: "Branch Deleted Menu Item",
+        message: `${branchName} deleted branch item "${menu.name}".`,
+      });
     }
   }
 
@@ -305,6 +422,16 @@ class MenuService {
     await FranchiseMenuOverride.findOneAndDelete({
       franchiseId,
       menuId: id,
+    });
+
+    const branchName = await getFranchiseName(franchiseId);
+    safeNotify({
+      targetRole: ROLES.SUPERADMIN,
+      actorFranchiseId: franchiseId,
+      actorFranchiseName: branchName,
+      type: "menu_branch_restored",
+      title: "Branch Restored Default Item",
+      message: `${branchName} restored default item "${menu.name}".`,
     });
 
     return {
@@ -410,6 +537,204 @@ class MenuService {
       items,
       hiddenDefaults,
     };
+  }
+
+  /* SUPERADMIN: BULK UPLOAD DEFAULT MENU ITEMS */
+  async bulkUpload(file) {
+    if (!file || !file.buffer) {
+      throw new Error("Please upload an Excel (.xlsx) or CSV (.csv) file");
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    const fileName = String(file.originalname || "").toLowerCase();
+    const isCsv =
+      fileName.endsWith(".csv") ||
+      String(file.mimetype || "").toLowerCase().includes("csv");
+
+    if (isCsv) {
+      await workbook.csv.read(Readable.from(file.buffer));
+    } else {
+      await workbook.xlsx.load(file.buffer);
+    }
+
+    const worksheet = workbook.worksheets[0];
+    if (!worksheet) {
+      throw new Error("The uploaded file has no worksheet");
+    }
+
+    const cellToText = (cellValue) => {
+      if (cellValue == null) return "";
+      if (typeof cellValue === "object") {
+        if (cellValue.result !== undefined) return String(cellValue.result ?? "");
+        if (Array.isArray(cellValue.richText)) {
+          return cellValue.richText.map((part) => part.text || "").join("");
+        }
+        if (cellValue.text !== undefined) return String(cellValue.text ?? "");
+      }
+      return String(cellValue);
+    };
+
+    const normalizeHeader = (val) =>
+      cellToText(val)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+
+    const headerRow = worksheet.getRow(1);
+    const colIndex = { category: null, name: null, price: null, costPrice: null };
+
+    headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      const key = normalizeHeader(cell.value);
+      if (["category", "cat"].includes(key)) {
+        colIndex.category = colNumber;
+      } else if (["itemname", "name", "menuitem", "item"].includes(key)) {
+        colIndex.name = colNumber;
+      } else if (["sellingprice", "price", "selling", "amount"].includes(key)) {
+        colIndex.price = colNumber;
+      } else if (["makingcost", "costprice", "cost", "makingprice"].includes(key)) {
+        colIndex.costPrice = colNumber;
+      }
+    });
+
+    if (!colIndex.name || !colIndex.price) {
+      throw new Error(
+        "Spreadsheet must include 'ItemName' and 'Selling Price' columns"
+      );
+    }
+
+    const rows = [];
+    worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const name = cellToText(row.getCell(colIndex.name).value).trim();
+      const category = colIndex.category
+        ? cellToText(row.getCell(colIndex.category).value).trim()
+        : "";
+      const rawPrice = cellToText(row.getCell(colIndex.price).value).trim();
+      const rawCost = colIndex.costPrice
+        ? cellToText(row.getCell(colIndex.costPrice).value).trim()
+        : "";
+
+      if (!name && !category && !rawPrice && !rawCost) return;
+      rows.push({ rowNumber, category, name, rawPrice, rawCost });
+    });
+
+    if (rows.length === 0) {
+      throw new Error("No menu items found in the uploaded file");
+    }
+
+    const existingGlobals = await Menu.find({ isGlobal: true });
+    const byName = new Map(
+      existingGlobals
+        .filter((item) => item.name)
+        .map((item) => [item.name.trim().toLowerCase(), item])
+    );
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    const errors = [];
+
+    for (const row of rows) {
+      if (!row.name) {
+        errors.push({ row: row.rowNumber, name: "", reason: "Missing ItemName" });
+        continue;
+      }
+
+      const cleanedPrice = row.rawPrice.replace(/[₹,\s]/g, "");
+      const price = Number(cleanedPrice);
+      if (!cleanedPrice || !Number.isFinite(price) || price < 0) {
+        errors.push({
+          row: row.rowNumber,
+          name: row.name,
+          reason: "Invalid Selling Price",
+        });
+        continue;
+      }
+
+      const cleanedCost = row.rawCost.replace(/[₹,\s]/g, "");
+      const costPrice = cleanedCost === "" ? 0 : Number(cleanedCost);
+      if (!Number.isFinite(costPrice) || costPrice < 0) {
+        errors.push({
+          row: row.rowNumber,
+          name: row.name,
+          reason: "Invalid Making Cost",
+        });
+        continue;
+      }
+
+      const key = row.name.toLowerCase();
+      const existing = byName.get(key);
+
+      if (existing) {
+        existing.name = row.name;
+        if (row.category) existing.category = row.category;
+        existing.price = price;
+        existing.costPrice = costPrice;
+        existing.variants = [{ price }];
+        existing.isAvailable = true;
+        await existing.save();
+        updatedCount += 1;
+      } else {
+        const created = await Menu.create({
+          name: row.name,
+          category: row.category || undefined,
+          price,
+          costPrice,
+          variants: [{ price }],
+          franchiseId: null,
+          isGlobal: true,
+          isAvailable: true,
+        });
+        byName.set(key, created);
+        createdCount += 1;
+      }
+    }
+
+    if (createdCount > 0 || updatedCount > 0) {
+      safeNotify({
+        targetRole: ROLES.FRANCHISE,
+        franchiseId: null,
+        type: "menu_bulk_uploaded",
+        title: "Default Menu Bulk Uploaded",
+        message: `Super Admin uploaded menu items: ${createdCount} added, ${updatedCount} updated.`,
+      });
+    }
+
+    return {
+      createdCount,
+      updatedCount,
+      skippedCount: errors.length,
+      totalProcessed: rows.length,
+      errors,
+    };
+  }
+
+  /* SUPERADMIN: DOWNLOAD SAMPLE BULK TEMPLATE */
+  async generateBulkTemplate() {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Menu Items");
+
+    sheet.columns = [
+      { header: "Category", key: "category", width: 24 },
+      { header: "ItemName", key: "name", width: 28 },
+      { header: "Selling Price", key: "price", width: 16 },
+      { header: "Making Cost", key: "costPrice", width: 16 },
+    ];
+
+    sheet.getRow(1).font = { bold: true };
+    sheet.addRow({
+      category: "⭐ Best Sellers",
+      name: "Bread Omelette",
+      price: 60,
+      costPrice: 25,
+    });
+    sheet.addRow({
+      category: "🍳 Special Dishes",
+      name: "Egg Cutlet",
+      price: 30,
+      costPrice: 10,
+    });
+
+    return workbook.xlsx.writeBuffer();
   }
 }
 

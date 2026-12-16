@@ -27,6 +27,10 @@ const billItemSchema = new mongoose.Schema(
       required: true,
     },
 
+    costPrice: {
+      type: Number,
+    },
+
     qty: {
       type: Number,
       required: true,

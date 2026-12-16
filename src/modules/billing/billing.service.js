@@ -92,9 +92,10 @@ exports.previewBill = async (tabId) => {
 
   orders.forEach(order => {
     order.items.forEach(i => {
+      const itemKey = JSON.stringify([i.menuId, i.price, i.costPrice]);
 
-      if (!map[i.menuId]) {
-        map[i.menuId] = {
+      if (!map[itemKey]) {
+        map[itemKey] = {
           menuId: i.menuId,
           name: i.name,
           price: i.price,
@@ -104,9 +105,9 @@ exports.previewBill = async (tabId) => {
         };
       }
 
-      map[i.menuId].qty += i.qty;
-      map[i.menuId].subtotal =
-        map[i.menuId].qty * i.price;
+      map[itemKey].qty += i.qty;
+      map[itemKey].subtotal =
+        map[itemKey].qty * i.price;
     });
   });
 

@@ -11,4 +11,8 @@ router.get("/franchise",auth,authorize(ROLES.FRANCHISE),controller.getFranchiseD
 
 router.get("/superadmin",auth,authorize(ROLES.SUPERADMIN),controller.getSuperAdminDashboard);
 
+router.get("/sales-analytics", auth, authorize(ROLES.FRANCHISE, ROLES.SUPERADMIN), controller.getSalesAnalytics);
+
+router.get("/sales-analytics/export", auth, authorize(ROLES.FRANCHISE, ROLES.SUPERADMIN), controller.exportSalesAnalytics);
+
 module.exports = router;

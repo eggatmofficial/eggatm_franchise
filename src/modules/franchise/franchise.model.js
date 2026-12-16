@@ -35,6 +35,12 @@ const franchiseSchema = new mongoose.Schema(
       default: true,
     },
 
+    // Stored for Super Admin reference in Franchise Management
+    portalPassword: {
+      type: String,
+      default: null,
+    },
+
     /* ===== CRM / LOYALTY CONFIG (editable by superadmin) ===== */
 
     // ₹ amount a customer must spend to earn 1 loyalty point

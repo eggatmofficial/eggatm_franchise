@@ -69,7 +69,8 @@
 const Order = require("./orders.model");
 const GuestTab = require("../guestTabs/guestTabs.model");
 const crypto = require("crypto");
-const Menu = require("../menu/menu.model")
+const Menu = require("../menu/menu.model");
+const FranchiseMenuOverride = require("../menu/franchiseMenuOverride.model");
 
 const Table = require("../tables/tables.model");
 const User = require("../auth/auth.model");
@@ -123,6 +124,16 @@ exports.create = async (user, body) => {
 //   );
 
 const enrichedItems = [];
+const menuIds = items.map((item) => item.menuId);
+const franchiseOverrides = user.franchiseId
+  ? await FranchiseMenuOverride.find({
+      franchiseId: user.franchiseId,
+      menuId: { $in: menuIds },
+    }).lean()
+  : [];
+const overrideMap = new Map(
+  franchiseOverrides.map((override) => [override.menuId, override])
+);
 
 for (const item of items) {
 
@@ -131,11 +142,13 @@ for (const item of items) {
   if (!menu)
     throw new Error("Menu item not found");
 
+  const override = menu.isGlobal ? overrideMap.get(menu._id) : undefined;
+
   enrichedItems.push({
     menuId: menu._id,
     name: menu.name,
-    price: menu.price,
-    costPrice: menu.costPrice || 0, // ⭐ KEY LINE
+    price: override?.price ?? menu.price,
+    costPrice: override?.costPrice ?? menu.costPrice ?? 0,
     qty: item.qty
   });
 }

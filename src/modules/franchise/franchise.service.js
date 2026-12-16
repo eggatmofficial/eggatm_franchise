@@ -282,6 +282,7 @@ class FranchiseService {
           address: payload.address,
           city: payload.city,
           state: payload.state,
+          portalPassword: payload.password || null,
         }],
         { session }
       );
@@ -364,16 +365,24 @@ class FranchiseService {
   }
 
   async update(id, payload) {
+    const updateData = {
+      name: payload.name,
+      ownerName: payload.ownerName,
+      phone: payload.phone,
+      address: payload.address,
+      city: payload.city,
+      state: payload.state,
+    };
+
+    const newPassword =
+      typeof payload.password === "string" ? payload.password.trim() : "";
+    if (newPassword) {
+      updateData.portalPassword = newPassword;
+    }
+
     const franchise = await Franchise.findByIdAndUpdate(
       id,
-      {
-        name: payload.name,
-        ownerName: payload.ownerName,
-        phone: payload.phone,
-        address: payload.address,
-        city: payload.city,
-        state: payload.state,
-      },
+      updateData,
       { new: true }
     );
 
@@ -381,16 +390,20 @@ class FranchiseService {
       throw new Error("Franchise not found");
     }
 
-    if (payload.email || payload.ownerName) {
+    const userUpdate = {};
+    if (payload.email) userUpdate.email = payload.email;
+    if (payload.ownerName) userUpdate.name = payload.ownerName;
+    if (newPassword) {
+      userUpdate.password = await hashPassword(newPassword);
+    }
+
+    if (Object.keys(userUpdate).length > 0) {
       await User.findOneAndUpdate(
         {
           franchiseId: id,
           role: ROLES.FRANCHISE,
         },
-        {
-          email: payload.email,
-          name: payload.ownerName,
-        }
+        userUpdate
       );
     }
 
@@ -487,7 +500,8 @@ class FranchiseService {
       isActive: f.isActive,
       pointsPerAmount: f.pointsPerAmount ?? 100,
       rewardThreshold: f.rewardThreshold ?? 90,
-      customerCount: countMap[f._id] || 0
+      customerCount: countMap[f._id] || 0,
+      password: f.portalPassword || null
     }));
 
     return {

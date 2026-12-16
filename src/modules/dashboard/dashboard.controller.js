@@ -1,4 +1,5 @@
 const service = require("./dashboard.service");
+const salesAnalyticsService = require("./salesAnalytics.service");
 
 exports.staffDashboard = async (req, res, next) => {
   try {
@@ -77,6 +78,30 @@ exports.getSuperAdminDashboard = async (req, res, next) => {
       data
     });
 
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getSalesAnalytics = async (req, res, next) => {
+  try {
+    const data = await salesAnalyticsService.getSalesAnalytics({
+      user: req.user,
+      query: req.query,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.exportSalesAnalytics = async (req, res, next) => {
+  try {
+    await salesAnalyticsService.exportSalesAnalyticsExcel({
+      user: req.user,
+      query: req.query,
+      res,
+    });
   } catch (err) {
     next(err);
   }

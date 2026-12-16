@@ -2,13 +2,13 @@ const crypto = require("crypto");
 
 const PaymentRequest = require("./paymentRequest.model");
 const Payment = require("./payment.model");
-const Menu = require("../menu/menu.model");
 const Order = require("../orders/orders.model");
 const GuestTab = require("../guestTabs/guestTabs.model");
 const Session = require("../sessions/session.model");
 const Table = require("../tables/tables.model");
 const Franchise = require("../franchise/franchise.model");
 const Bill = require("../billing/billing.model");
+const { calculateBillCost } = require("../billing/billing.helper");
 
 
 exports.proceedPayment = async (user, tabId, method) => {
@@ -243,16 +243,7 @@ exports.completePayment = async (user, requestId, method) => {
 
   /* ================= PROFIT CALCULATION ================= */
 
-let totalCost = 0;
-
-for (const item of bill.items) {
-
-  const menu = await Menu.findById(item.menuId);
-
-  if (!menu) continue;
-
-  totalCost += (menu.costPrice || 0) * item.qty;
-}
+const totalCost = await calculateBillCost(bill);
 
 const totalProfit = bill.totalAmount - totalCost;
 
@@ -404,7 +395,6 @@ console.log("💰 Profit:", totalProfit);
 async function completePaymentDirect(user, tabId, method) {
 
   const Customer = require("../customers/customer.model");
-  const Menu = require("../menu/menu.model");
 
   const tab = await GuestTab.findById(tabId);
   if (!tab) throw new Error("Guest tab not found");
@@ -440,16 +430,7 @@ async function completePaymentDirect(user, tabId, method) {
 
     /* ================= PROFIT CALCULATION ================= */
 
-let totalCost = 0;
-
-for (const item of bill.items) {
-
-  const menu = await Menu.findById(item.menuId);
-
-  if (!menu) continue;
-
-  totalCost += (menu.costPrice || 0) * item.qty;
-}
+const totalCost = await calculateBillCost(bill);
 
 const totalProfit = bill.totalAmount - totalCost;
 

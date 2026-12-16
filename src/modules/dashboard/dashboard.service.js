@@ -4,6 +4,7 @@ const Session = require("../sessions/session.model");
 const Franchise = require("../franchise/franchise.model")
 const Bill = require("../billing/billing.model");
 const Menu = require("../menu/menu.model");
+const { calculateBillsProfit } = require("../billing/billing.helper");
 
 
 exports.getStaffDashboard = async (user) => {
@@ -71,7 +72,8 @@ exports.getStaffDashboard = async (user) => {
 
 const {
   getTodayRange,
-  getYesterdayRange
+  getYesterdayRange,
+  getLast7DaysStart
 } = require("../../../src/common/utils/timeHelper")
 
 // exports.getFranchiseDashboard = async (franchiseId, query) => {
@@ -277,6 +279,11 @@ const {
 exports.getFranchiseDashboard = async (franchiseId, query) => {
 
   const now = new Date()
+  const allTime =
+    query.type === "all" &&
+    !query.startDate &&
+    !query.endDate &&
+    !query.year
 
   let startDate
   let endDate
@@ -305,6 +312,11 @@ exports.getFranchiseDashboard = async (franchiseId, query) => {
 
   }
 
+  else if (query.type === "all") {
+    startDate = undefined
+    endDate = undefined
+  }
+
   /* TYPE FILTER */
 
   else {
@@ -321,6 +333,11 @@ exports.getFranchiseDashboard = async (franchiseId, query) => {
       endDate = yesterday.end
     }
 
+    else if (type === "weekly") {
+      startDate = getLast7DaysStart()
+      endDate = today.end
+    }
+
     else if (type === "monthly") {
       startDate = new Date(now.getFullYear(), now.getMonth(), 1)
       endDate = now
@@ -335,28 +352,18 @@ exports.getFranchiseDashboard = async (franchiseId, query) => {
 
   console.log("FILTER RANGE:", startDate, endDate)
 
-  /* DEBUG: Count matching bills */
-  const billCount = await Bill.countDocuments({
+  const billsFilter = {
     franchiseId,
     paymentStatus: "paid",
-    createdAt: {
-      $gte: startDate,
-      $lte: endDate
-    }
-  });
+    ...(allTime ? {} : { createdAt: { $gte: startDate, $lte: endDate } }),
+  }
+
+  /* DEBUG: Count matching bills */
+  const billCount = await Bill.countDocuments(billsFilter);
   
   console.log(`📊 Bills matched: ${billCount}`);
 
-  const billsDebug = await Bill.find({
-    franchiseId,
-    paymentStatus: "paid",
-    createdAt: {
-      $gte: startDate,
-      $lte: endDate
-    }
-  }).select("_id totalAmount items").lean();
-  
-  console.log("Bills data:", JSON.stringify(billsDebug, null, 2));
+  const billsDebug = await Bill.find(billsFilter).select("_id totalAmount items").lean();
 
   /* FETCH TODAY'S BILLS EARLY (needed for menuId collection) */
   const todayBills = await Bill.find({
@@ -443,8 +450,6 @@ exports.getFranchiseDashboard = async (franchiseId, query) => {
     }],
     productSales: products
   };
-
-  console.log("DEBUG - Summary from calculation:", JSON.stringify(data.summary, null, 2));
 
   /* TODAY SALES CALCULATION (todayBills already fetched above) */
 
@@ -704,40 +709,80 @@ exports.getSuperAdminDashboard = async (query) => {
   yesterdayStart.setDate(todayStart.getDate() - 1);
 
   const yesterdayEnd = new Date(todayStart);
+  const todayEnd = new Date(todayStart);
+  todayEnd.setDate(todayEnd.getDate() + 1);
+  todayEnd.setMilliseconds(todayEnd.getMilliseconds() - 1);
 
   const weekStart = new Date(todayStart);
-  weekStart.setDate(todayStart.getDate() - 7);
+  weekStart.setDate(todayStart.getDate() - 6);
 
-  const monthStart = new Date();
-  monthStart.setDate(1);
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
   const lastMonthStart = new Date(now.getFullYear(), now.getMonth()-1, 1);
-  const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+  const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
 
   /* ================= RANGE FILTER ================= */
 
   let rangeStart = null;
   let rangeEnd = null;
+  const hasStartDate = Boolean(startDate);
+  const hasEndDate = Boolean(endDate);
+  const selectedYear = year ? Number(year) : null;
+  const selectedMonth = month ? Number(month) : null;
+  let filterMonthAcrossYears = false;
+
+  if (hasStartDate !== hasEndDate) {
+    const err = new Error("Select both start and end dates");
+    err.status = 400;
+    throw err;
+  }
 
   if (startDate && endDate) {
     rangeStart = new Date(startDate);
     rangeEnd = new Date(endDate);
+    if (
+      Number.isNaN(rangeStart.getTime()) ||
+      Number.isNaN(rangeEnd.getTime()) ||
+      rangeStart > rangeEnd
+    ) {
+      const err = new Error("Invalid date range");
+      err.status = 400;
+      throw err;
+    }
+    rangeStart.setHours(0, 0, 0, 0);
+    rangeEnd.setHours(23, 59, 59, 999);
   }
 
-  if (year && !month) {
-    rangeStart = new Date(`${year}-01-01`);
-    rangeEnd = new Date(`${year}-12-31`);
+  if (year && (!Number.isInteger(selectedYear) || selectedYear < 1900)) {
+    const err = new Error("Invalid year");
+    err.status = 400;
+    throw err;
+  }
+  if (month && (!Number.isInteger(selectedMonth) || selectedMonth < 1 || selectedMonth > 12)) {
+    const err = new Error("Invalid month");
+    err.status = 400;
+    throw err;
   }
 
-  if (year && month) {
-    rangeStart = new Date(year, month-1, 1);
-    rangeEnd = new Date(year, month, 0);
+  if (!startDate && selectedYear) {
+    if (selectedMonth) {
+      rangeStart = new Date(selectedYear, selectedMonth - 1, 1);
+      rangeEnd = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
+    } else {
+      rangeStart = new Date(selectedYear, 0, 1);
+      rangeEnd = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
+    }
+  } else if (!startDate && selectedMonth) {
+    filterMonthAcrossYears = true;
   }
 
   const match = { paymentStatus:"paid" };
 
   if(rangeStart && rangeEnd){
     match.createdAt = { $gte: rangeStart, $lte: rangeEnd };
+  }
+  if (filterMonthAcrossYears) {
+    match.$expr = { $eq: [{ $month: "$createdAt" }, selectedMonth] };
   }
 
   if(franchiseId){
@@ -746,9 +791,14 @@ exports.getSuperAdminDashboard = async (query) => {
 
   /* ================= MAIN AGGREGATION ================= */
 
+  const snapshotMatch = {
+    paymentStatus: "paid",
+    ...(franchiseId ? { franchiseId } : {})
+  };
+
   const result = await Bill.aggregate([
 
-    { $match: match },
+    { $match: snapshotMatch },
 
     {
       $facet: {
@@ -763,17 +813,44 @@ exports.getSuperAdminDashboard = async (query) => {
               daily:{
                 $sum:{
                   $cond:[
-                    {$gte:["$createdAt", todayStart]},
+                    {$and:[
+                      {$gte:["$createdAt", todayStart]},
+                      {$lte:["$createdAt", todayEnd]}
+                    ]},
                     "$totalAmount",
                     0
                   ]
                 }
               },
 
+              allTime:{
+                $sum:"$totalAmount"
+              },
+
+              todayProfit:{
+                $sum:{
+                  $cond:[
+                    {$and:[
+                      {$gte:["$createdAt", todayStart]},
+                      {$lte:["$createdAt", todayEnd]}
+                    ]},
+                    {$ifNull:["$totalProfit", 0]},
+                    0
+                  ]
+                }
+              },
+
+              allTimeProfit:{
+                $sum:{$ifNull:["$totalProfit", 0]}
+              },
+
               weekly:{
                 $sum:{
                   $cond:[
-                    {$gte:["$createdAt", weekStart]},
+                    {$and:[
+                      {$gte:["$createdAt", weekStart]},
+                      {$lte:["$createdAt", todayEnd]}
+                    ]},
                     "$totalAmount",
                     0
                   ]
@@ -783,7 +860,10 @@ exports.getSuperAdminDashboard = async (query) => {
               monthly:{
                 $sum:{
                   $cond:[
-                    {$gte:["$createdAt", monthStart]},
+                    {$and:[
+                      {$gte:["$createdAt", monthStart]},
+                      {$lte:["$createdAt", todayEnd]}
+                    ]},
                     "$totalAmount",
                     0
                   ]
@@ -794,9 +874,22 @@ exports.getSuperAdminDashboard = async (query) => {
           }
         ],
 
+        selectedPeriod:[
+          { $match: match },
+          {
+            $group:{
+              _id: null,
+              sales:{ $sum:"$totalAmount" },
+              profit:{ $sum:{$ifNull:["$totalProfit", 0]} },
+              bills:{ $sum:1 }
+            }
+          }
+        ],
+
         /* ===== FRANCHISE SALES ===== */
 
         franchiseSales:[
+          { $match: match },
           {
             $group:{
               _id:"$franchiseId",
@@ -804,7 +897,10 @@ exports.getSuperAdminDashboard = async (query) => {
               daily:{
                 $sum:{
                   $cond:[
-                    {$gte:["$createdAt", todayStart]},
+                    {$and:[
+                      {$gte:["$createdAt", todayStart]},
+                      {$lte:["$createdAt", todayEnd]}
+                    ]},
                     "$totalAmount",
                     0
                   ]
@@ -814,7 +910,10 @@ exports.getSuperAdminDashboard = async (query) => {
               weekly:{
                 $sum:{
                   $cond:[
-                    {$gte:["$createdAt", weekStart]},
+                    {$and:[
+                      {$gte:["$createdAt", weekStart]},
+                      {$lte:["$createdAt", todayEnd]}
+                    ]},
                     "$totalAmount",
                     0
                   ]
@@ -824,7 +923,10 @@ exports.getSuperAdminDashboard = async (query) => {
               monthly:{
                 $sum:{
                   $cond:[
-                    {$gte:["$createdAt", monthStart]},
+                    {$and:[
+                      {$gte:["$createdAt", monthStart]},
+                      {$lte:["$createdAt", todayEnd]}
+                    ]},
                     "$totalAmount",
                     0
                   ]
@@ -838,6 +940,7 @@ exports.getSuperAdminDashboard = async (query) => {
         /* ===== MONTHLY CHART ===== */
 
         monthlyChart:[
+          { $match: match },
           {
             $group:{
               _id:{
@@ -854,7 +957,47 @@ exports.getSuperAdminDashboard = async (query) => {
 
   ]);
 
-  const totals = result[0].totals[0] || {daily:0,weekly:0,monthly:0};
+  const totals = result[0].totals[0] || {
+    allTime: 0,
+    allTimeProfit: 0,
+    todayProfit: 0,
+    daily: 0,
+    weekly: 0,
+    monthly: 0,
+  };
+  const selectedPeriod = result[0].selectedPeriod[0] || {sales:0,bills:0};
+
+  const billsWithoutProfit = await Bill.find({
+    ...snapshotMatch,
+    $or: [{ totalProfit: 0 }, { totalProfit: null }],
+  })
+    .select("_id franchiseId totalAmount totalCost totalProfit items createdAt")
+    .lean();
+  const recalculatedProfits = await calculateBillsProfit(billsWithoutProfit);
+
+  for (const bill of billsWithoutProfit) {
+    const storedProfit = Number(bill.totalProfit) || 0;
+    const recalculatedProfit =
+      recalculatedProfits.get(String(bill._id))?.totalProfit || 0;
+    const correction = recalculatedProfit - storedProfit;
+    totals.allTimeProfit += correction;
+
+    if (bill.createdAt >= todayStart && bill.createdAt <= todayEnd) {
+      totals.todayProfit += correction;
+    }
+
+    const selectedDateRange = match.createdAt;
+    const matchesSelectedPeriod = selectedDateRange
+      ? bill.createdAt >= selectedDateRange.$gte &&
+        bill.createdAt <= selectedDateRange.$lte
+      : !match.$expr ||
+        bill.createdAt.getMonth() + 1 === selectedMonth;
+    if (matchesSelectedPeriod) {
+      selectedPeriod.profit =
+        (Number(selectedPeriod.profit) || 0) + correction;
+    }
+  }
+
   const franchiseSales = result[0].franchiseSales;
   const monthlyChartData = result[0].monthlyChart;
 
@@ -862,7 +1005,10 @@ exports.getSuperAdminDashboard = async (query) => {
 
   const topItems = await Bill.aggregate([
 
-    { $match:{ paymentStatus:"paid" }},
+    { $match:{
+      paymentStatus:"paid",
+      ...(franchiseId ? { franchiseId } : {})
+    }},
 
     { $unwind:"$items" },
 
@@ -870,7 +1016,7 @@ exports.getSuperAdminDashboard = async (query) => {
       $facet:{
 
         today:[
-          { $match:{ createdAt:{ $gte: todayStart } } },
+          { $match:{ createdAt:{ $gte: todayStart, $lte: todayEnd } } },
           {
             $group:{
               _id:{ franchiseId:"$franchiseId", item:"$items.name"},
@@ -878,6 +1024,17 @@ exports.getSuperAdminDashboard = async (query) => {
             }
           },
           {$sort:{qty:-1}}
+        ],
+
+        todayLow:[
+          { $match:{ createdAt:{ $gte: todayStart, $lte: todayEnd } } },
+          {
+            $group:{
+              _id:{ franchiseId:"$franchiseId", item:"$items.name"},
+              qty:{ $sum:"$items.qty"}
+            }
+          },
+          {$sort:{qty:1, "_id.item":1}}
         ],
 
         yesterday:[
@@ -891,8 +1048,19 @@ exports.getSuperAdminDashboard = async (query) => {
           {$sort:{qty:-1}}
         ],
 
+        yesterdayLow:[
+          { $match:{ createdAt:{ $gte:yesterdayStart, $lt:yesterdayEnd } } },
+          {
+            $group:{
+              _id:{ franchiseId:"$franchiseId", item:"$items.name"},
+              qty:{ $sum:"$items.qty"}
+            }
+          },
+          {$sort:{qty:1, "_id.item":1}}
+        ],
+
         weekly:[
-          { $match:{ createdAt:{ $gte:weekStart } } },
+          { $match:{ createdAt:{ $gte:weekStart, $lte:todayEnd } } },
           {
             $group:{
               _id:{ franchiseId:"$franchiseId", item:"$items.name"},
@@ -900,6 +1068,17 @@ exports.getSuperAdminDashboard = async (query) => {
             }
           },
           {$sort:{qty:-1}}
+        ],
+
+        weeklyLow:[
+          { $match:{ createdAt:{ $gte:weekStart, $lte:todayEnd } } },
+          {
+            $group:{
+              _id:{ franchiseId:"$franchiseId", item:"$items.name"},
+              qty:{ $sum:"$items.qty"}
+            }
+          },
+          {$sort:{qty:1, "_id.item":1}}
         ],
 
         lastMonth:[
@@ -911,6 +1090,17 @@ exports.getSuperAdminDashboard = async (query) => {
             }
           },
           {$sort:{qty:-1}}
+        ],
+
+        lastMonthLow:[
+          { $match:{ createdAt:{ $gte:lastMonthStart, $lte:lastMonthEnd } } },
+          {
+            $group:{
+              _id:{ franchiseId:"$franchiseId", item:"$items.name"},
+              qty:{ $sum:"$items.qty"}
+            }
+          },
+          {$sort:{qty:1, "_id.item":1}}
         ]
 
       }
@@ -920,7 +1110,7 @@ exports.getSuperAdminDashboard = async (query) => {
 
   /* ================= HELPER ================= */
 
-  const getTopItem = (fid, list)=>{
+  const getItemForFranchise = (fid, list = [])=>{
     const item = list.find(
       i => i._id.franchiseId.toString() === fid.toString()
     );
@@ -972,10 +1162,17 @@ exports.getSuperAdminDashboard = async (query) => {
       },
 
       topItems:{
-        today: getTopItem(franchise._id, topItems[0].today),
-        yesterday: getTopItem(franchise._id, topItems[0].yesterday),
-        weekly: getTopItem(franchise._id, topItems[0].weekly),
-        lastMonth: getTopItem(franchise._id, topItems[0].lastMonth)
+        today: getItemForFranchise(franchise._id, topItems[0].today),
+        yesterday: getItemForFranchise(franchise._id, topItems[0].yesterday),
+        weekly: getItemForFranchise(franchise._id, topItems[0].weekly),
+        lastMonth: getItemForFranchise(franchise._id, topItems[0].lastMonth)
+      },
+
+      lowItems:{
+        today: getItemForFranchise(franchise._id, topItems[0].todayLow),
+        yesterday: getItemForFranchise(franchise._id, topItems[0].yesterdayLow),
+        weekly: getItemForFranchise(franchise._id, topItems[0].weeklyLow),
+        lastMonth: getItemForFranchise(franchise._id, topItems[0].lastMonthLow)
       },
 
       monthlyChart
@@ -991,9 +1188,25 @@ exports.getSuperAdminDashboard = async (query) => {
     totalFranchises: franchises.length,
 
     totalSales:{
+      allTime: totals.allTime || 0,
       daily: totals.daily,
       weekly: totals.weekly,
       monthly: totals.monthly
+    },
+
+    totalProfit:{
+      allTime: totals.allTimeProfit || 0,
+      today: totals.todayProfit || 0,
+      selectedPeriod: selectedPeriod.profit || 0
+    },
+
+    selectedPeriod:{
+      sales: selectedPeriod.sales,
+      profit: selectedPeriod.profit,
+      bills: selectedPeriod.bills,
+      averageBill: selectedPeriod.bills
+        ? selectedPeriod.sales / selectedPeriod.bills
+        : 0
     },
 
     franchises: franchiseReports

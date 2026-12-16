@@ -80,7 +80,7 @@ exports.checkCustomer = async (req,res,next)=>{
 exports.addCustomerPurchase = async (req, res, next) => {
   try {
 
-    const { name, phone, billAmount } = req.body;
+    const { name, phone, billAmount, items } = req.body;
 
     if (!phone) {
       return res.status(400).json({
@@ -93,6 +93,7 @@ exports.addCustomerPurchase = async (req, res, next) => {
       name,
       phone,
       billAmount,
+      items,
       franchiseId: req.user.franchiseId
     });
 

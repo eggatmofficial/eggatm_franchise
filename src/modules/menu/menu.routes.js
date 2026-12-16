@@ -22,6 +22,19 @@ router.get(
 );
 
 router.get(
+  "/bulk-template",
+  authorize(ROLES.SUPERADMIN),
+  controller.downloadBulkTemplate
+);
+
+router.post(
+  "/bulk-upload",
+  authorize(ROLES.SUPERADMIN),
+  upload.single("file"),
+  controller.bulkUpload
+);
+
+router.get(
   "/hidden-defaults",
   authorize(ROLES.FRANCHISE),
   controller.getHiddenDefaults

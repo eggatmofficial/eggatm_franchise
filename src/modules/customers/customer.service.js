@@ -1,5 +1,7 @@
 const Customer = require("./customer.model");
 const Franchise = require("../franchise/franchise.model");
+const Bill = require("../billing/billing.model");
+const { addCostPriceSnapshots } = require("../billing/billing.helper");
 
 exports.getRewardsDashboard = async (franchiseId) => {
 
@@ -126,6 +128,7 @@ exports.addCustomerPurchase = async ({
   name,
   phone,
   billAmount,
+  items = [],
   franchiseId
 }) => {
 
@@ -138,6 +141,36 @@ exports.addCustomerPurchase = async ({
   const rate = franchise.pointsPerAmount || 20;
   const amount = Number(billAmount) || 0;
   const pointsEarned = Math.floor(amount / rate);
+  if (!Array.isArray(items)) {
+    const error = new Error("Product items must be an array");
+    error.status = 400;
+    throw error;
+  }
+  const billItems = items.map((item) => {
+    const menuId = String(item?.menuId || "").trim();
+    const itemName = String(item?.name || "").trim();
+    const price = Number(item?.price);
+    const qty = Number(item?.qty);
+    if (
+      !menuId ||
+      !itemName ||
+      !Number.isFinite(price) ||
+      price < 0 ||
+      !Number.isInteger(qty) ||
+      qty <= 0
+    ) {
+      const error = new Error("Product item details are invalid");
+      error.status = 400;
+      throw error;
+    }
+    return {
+      menuId,
+      name: itemName,
+      price,
+      qty,
+      subtotal: price * qty,
+    };
+  });
 
   let customer = await Customer.findOne({ phone });
   if (customer && customer.franchiseId && customer.franchiseId.toString() !== franchiseId.toString()) {
@@ -174,6 +207,34 @@ exports.addCustomerPurchase = async ({
   }
 
   await customer.save();
+
+  if (amount > 0) {
+    const itemsWithCosts = await addCostPriceSnapshots(franchiseId, billItems);
+    const totalCost = itemsWithCosts.reduce(
+      (total, item) => total + item.costPrice * item.qty,
+      0
+    );
+
+    await Bill.create({
+      sessionId: "crm",
+      tableId: "crm",
+      tabId: "crm",
+      franchiseId,
+      billNumber: `CRM-${Date.now()}`,
+      items: itemsWithCosts,
+      subTotal: amount,
+      taxAmount: 0,
+      discountAmount: 0,
+      totalAmount: amount,
+      totalCost,
+      totalProfit: amount - totalCost,
+      paymentMethod: "cash",
+      paymentStatus: "paid",
+      printStatus: "printed",
+      customerId: customer._id,
+      status: "paid",
+    });
+  }
 
   // Return enriched data including franchise name for UI
   return {

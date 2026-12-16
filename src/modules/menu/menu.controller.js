@@ -11,6 +11,32 @@ exports.create = async (req, res) => {
   });
 };
 
+/* BULK UPLOAD (SUPERADMIN) */
+exports.bulkUpload = async (req, res) => {
+  const data = await service.bulkUpload(req.file);
+
+  res.json({
+    success: true,
+    message: `Processed ${data.totalProcessed} row(s): ${data.createdCount} added, ${data.updatedCount} updated`,
+    data,
+  });
+};
+
+/* DOWNLOAD BULK TEMPLATE (SUPERADMIN) */
+exports.downloadBulkTemplate = async (req, res) => {
+  const buffer = await service.generateBulkTemplate();
+
+  res.setHeader(
+    "Content-Type",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  );
+  res.setHeader(
+    "Content-Disposition",
+    'attachment; filename="menu-bulk-template.xlsx"'
+  );
+  res.send(Buffer.from(buffer));
+};
+
 /* GET ALL */
 exports.getAll = async (req, res) => {
   const data = await service.getAll(req.user);
